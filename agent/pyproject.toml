@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deskswitch-agent"
-version = "0.1.1"
+version = "0.1.2"
 description = "DeskSwitch agent: switches monitor inputs / display topology on command from the CrowPanel ESP32"
 requires-python = ">=3.11"
 dependencies = ["websockets>=13"]

@@ -50,13 +50,12 @@ class Agent:
         backoff = 1.0
         use_fallback = False
         while not self._stop.is_set():
-            url = self._fallback_url() if use_fallback else None
-            url = url or self.cfg.server
             try:
+                url = (self._fallback_url() if use_fallback else None) or await self._resolve(self.cfg.server)
                 async with websockets.connect(url, ping_interval=None, open_timeout=5,
                                               close_timeout=2) as ws:
                     backoff = 1.0
-                    if url == self.cfg.server:
+                    if not use_fallback:
                         self._remember_ip(ws)
                     await self._session(ws)
             except socket.gaierror as e:
@@ -80,6 +79,19 @@ class Agent:
             except asyncio.TimeoutError:
                 pass
             backoff = min(backoff * 2, BACKOFF_MAX)
+
+    @staticmethod
+    async def _resolve(url: str) -> str:
+        """Resolve a .local panel name over IPv4 only. The panel answers mDNS A queries but not AAAA, and on macOS
+        a plain getaddrinfo() (A + AAAA) for it fails with EAI_NONAME even though `dns-sd -G v4` finds it."""
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if not host.endswith(".local"):
+            return url
+        infos = await asyncio.get_running_loop().getaddrinfo(host, parts.port or 80, family=socket.AF_INET,
+                                                             type=socket.SOCK_STREAM)
+        ip = infos[0][4][0]
+        return urlunsplit(parts._replace(netloc=f"{ip}:{parts.port}" if parts.port else ip))
 
     def _remember_ip(self, ws) -> None:
         try:
