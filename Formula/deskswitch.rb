@@ -1,16 +1,15 @@
 # Homebrew formula for the DeskSwitch macOS agent. This repository doubles as the tap:
-#   brew tap canyoldas0/deskswitch https://github.com/canyoldas0/deck-controller-mac
-#   brew install deskswitch
+#   brew install canyoldas0/deskswitch/deskswitch   (this repo is the tap: github.com/canyoldas0/homebrew-deskswitch)
 # New release: tag vX.Y.Z, then update `tag:` and `revision:` below (revision = the tag's commit), and drop
 # the formula `revision N` line.
 class Deskswitch < Formula
   desc "DeskSwitch agent: switches monitors between Mac and PC on command from the panel"
-  homepage "https://github.com/canyoldas0/deck-controller-mac"
-  url "https://github.com/canyoldas0/deck-controller-mac.git",
+  homepage "https://github.com/canyoldas0/homebrew-deskswitch"
+  url "https://github.com/canyoldas0/homebrew-deskswitch.git",
       tag:      "v0.1.2",
       revision: "df1242f55ad51c85cfc74caf8c998fe0a79ed9bf"
   revision 1 # bump when only this file changes (reset to 0 with a new tag)
-  head "https://github.com/canyoldas0/deck-controller-mac.git", branch: "main"
+  head "https://github.com/canyoldas0/homebrew-deskswitch.git", branch: "main"
 
   depends_on arch: :arm64 # m1ddc (DDC/CI) only works on Apple Silicon
   depends_on "m1ddc"
