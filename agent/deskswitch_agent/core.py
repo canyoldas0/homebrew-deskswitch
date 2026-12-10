@@ -1,0 +1,250 @@
+"""Agent core: WebSocket client to the panel, command execution, status reporting. Platform-independent."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import socket
+import time
+from typing import Any
+
+import websockets
+
+from . import PROTO_VERSION, __version__
+from .config import Config
+from .platform import DisplayInfo, Platform, PlatformError
+
+log = logging.getLogger(__name__)
+
+INPUT_VERIFY_TIMEOUT = 12.0
+INPUT_RETRY_TIMEOUT = 5.0
+INPUT_VERIFY_INTERVAL = 0.5
+BACKOFF_MAX = 10.0
+
+
+class Agent:
+    def __init__(self, cfg: Config, platform: Platform):
+        self.cfg = cfg
+        self.p = platform
+        self.role: str | None = None
+        self.panel_state: dict | None = None
+        self.connected = asyncio.Event()
+        self._ws: Any = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._cmds: asyncio.Queue[dict] = asyncio.Queue()
+        self._last_status: dict | None = None
+        self._last_inputs: dict[str, int | None] = {}
+        self._stop = asyncio.Event()
+
+    # ---- public ----------------------------------------------------------------------------------
+
+    async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        try:
+            self.p.start_hotkeys(self.cfg.hotkeys, self._on_hotkey_threadsafe)
+        except Exception:
+            log.exception("hotkeys unavailable")
+        backoff = 1.0
+        while not self._stop.is_set():
+            try:
+                async with websockets.connect(self.cfg.server, ping_interval=None, open_timeout=5,
+                                              close_timeout=2) as ws:
+                    backoff = 1.0
+                    await self._session(ws)
+            except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
+                log.info("panel connection: %s", e)
+            finally:
+                self._ws = None
+                self.connected.clear()
+            if self._stop.is_set():
+                break
+            log.info("reconnecting in %.0fs", backoff)
+            try:
+                await asyncio.wait_for(self._stop.wait(), backoff)
+            except asyncio.TimeoutError:
+                pass
+            backoff = min(backoff * 2, BACKOFF_MAX)
+
+    def stop(self) -> None:
+        """Call from the agent's event loop (use loop.call_soon_threadsafe from other threads)."""
+        self._stop.set()
+        self.p.stop()
+        if self._ws is not None:
+            try:
+                asyncio.ensure_future(self._ws.close())
+            except RuntimeError:  # no running loop
+                pass
+
+    def send_event(self, action: str, source: str = "hotkey") -> None:
+        """Thread-safe: forward a user action to the panel."""
+        msg: dict[str, Any] = {"t": "event", "name": source}
+        if action.startswith("preset:"):
+            msg.update(action="preset", preset=action.split(":", 1)[1])
+        else:
+            msg["action"] = action
+        if self._loop:
+            asyncio.run_coroutine_threadsafe(self._send(msg), self._loop)
+
+    # ---- session ---------------------------------------------------------------------------------
+
+    async def _session(self, ws) -> None:
+        self._ws = ws
+        self._last_status = None
+        await self._send({"t": "hello", "proto": PROTO_VERSION, "agentId": self.cfg.agent_id,
+                          "host": socket.gethostname(), "os": self.p.os_name, "version": __version__,
+                          "caps": self.p.caps})
+        await self._send_status(read_inputs=True, force=True)
+        self.connected.set()
+        log.info("connected to %s", self.cfg.server)
+        tasks = [asyncio.create_task(c) for c in (self._reader(ws), self._pinger(), self._status_loop(),
+                                                    self._worker())]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            for t in done:
+                if t.exception():
+                    raise t.exception()
+        finally:
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            # drop commands that were queued for this session; the panel will re-issue
+            while not self._cmds.empty():
+                self._cmds.get_nowait()
+
+    async def _send(self, msg: dict) -> None:
+        ws = self._ws
+        if ws is None:
+            return
+        try:
+            await ws.send(json.dumps(msg, separators=(",", ":")))
+        except websockets.ConnectionClosed:
+            pass
+
+    async def _reader(self, ws) -> None:
+        async for raw in ws:
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                log.warning("bad json from panel: %r", raw[:200])
+                continue
+            t = msg.get("t")
+            if t == "cmd":
+                await self._cmds.put(msg)
+            elif t in ("welcome", "role"):
+                self.role = msg.get("role")
+                log.info("role: %s", self.role)
+            elif t == "state":
+                self.panel_state = msg
+            elif t == "error":
+                log.error("panel error: %s", msg)
+                if msg.get("error") == "proto_unsupported":
+                    self.stop()
+            # pong and unknown types are ignored
+        raise websockets.ConnectionClosedOK(None, None)
+
+    async def _pinger(self) -> None:
+        while True:
+            await asyncio.sleep(self.cfg.ping_interval)
+            await self._send({"t": "ping"})
+
+    async def _status_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.cfg.status_interval)
+            try:
+                await self._send_status()
+            except Exception:
+                log.exception("status poll failed")
+
+    # ---- status ----------------------------------------------------------------------------------
+
+    def _collect_status(self, read_inputs: bool) -> dict:
+        displays: list[DisplayInfo] = self.p.list_displays(read_inputs=read_inputs)
+        for d in displays:
+            if read_inputs and d.input is not None:
+                self._last_inputs[d.serial] = d.input
+            else:  # not read, or DDC busy right after a switch: report the last known value
+                d.input = self._last_inputs.get(d.serial)
+        vids = self.p.usb_vendor_ids()
+        present = [m["name"] for m in self.cfg.kvm_markers if m["vid"].upper() in vids]
+        return {"t": "status", "displays": [d.to_json() for d in displays],
+                "usb": {"kvmHere": bool(present), "devices": present}}
+
+    async def _send_status(self, read_inputs: bool = False, force: bool = False) -> None:
+        status = await asyncio.to_thread(self._collect_status, read_inputs)
+        if force or status != self._last_status:
+            self._last_status = status
+            await self._send(status)
+
+    # ---- commands --------------------------------------------------------------------------------
+
+    async def _worker(self) -> None:
+        while True:
+            cmd = await self._cmds.get()
+            result = await self.execute(cmd)
+            await self._send(result)
+            await self._send_status(read_inputs=cmd.get("op") in ("set_input", "get_status"),
+                                    force=cmd.get("op") == "get_status")
+
+    async def execute(self, cmd: dict) -> dict:
+        cid = cmd.get("id")
+        op = cmd.get("op")
+        t0 = time.monotonic()
+        try:
+            if op == "set_input":
+                await self._set_input(cmd["serial"], int(cmd["value"]))
+            elif op == "display_disable":
+                await asyncio.to_thread(self.p.disable_display, cmd["serial"])
+            elif op == "display_enable":
+                await asyncio.to_thread(self.p.enable_display, cmd["serial"])
+            elif op == "get_status":
+                pass
+            else:
+                raise PlatformError("unknown_op", str(op))
+        except PlatformError as e:
+            log.warning("cmd %s %s failed: %s", cid, op, e)
+            res = {"t": "result", "id": cid, "ok": False, "error": e.code}
+            if e.detail:
+                res["detail"] = e.detail
+            return res
+        except (KeyError, ValueError, TypeError) as e:
+            return {"t": "result", "id": cid, "ok": False, "error": "bad_request", "detail": str(e)}
+        except Exception as e:  # unexpected platform failure
+            log.exception("cmd %s %s crashed", cid, op)
+            return {"t": "result", "id": cid, "ok": False, "error": "internal", "detail": str(e)}
+        log.info("cmd %s %s ok (%.1fs)", cid, op, time.monotonic() - t0)
+        return {"t": "result", "id": cid, "ok": True}
+
+    async def _set_input(self, serial: str, value: int) -> None:
+        # right after display_enable the OS re-enumerates the monitor for a moment: retry briefly
+        retry_until = time.monotonic() + INPUT_RETRY_TIMEOUT
+        while True:
+            try:
+                await asyncio.to_thread(self.p.set_input, serial, value)
+                break
+            except PlatformError as e:
+                if e.code not in ("display_not_found", "display_inactive", "ddc_failed") \
+                        or time.monotonic() > retry_until:
+                    raise
+                await asyncio.sleep(0.5)
+        # verify; the ASUS takes several seconds to switch. Reads may fail while switching.
+        end = time.monotonic() + INPUT_VERIFY_TIMEOUT
+        seen: list[int | None] = []
+        while time.monotonic() < end:
+            await asyncio.sleep(INPUT_VERIFY_INTERVAL)
+            cur = await asyncio.to_thread(self.p.get_input, serial)
+            if not seen or seen[-1] != cur:
+                seen.append(cur)
+            if cur == value:
+                self._last_inputs[serial] = cur
+                return
+        log.info("set_input %s=%s readbacks: %s", serial, value, seen)
+        if any(s is not None for s in seen):
+            raise PlatformError("ddc_timeout", f"input did not become {value} (read {seen})")
+        # input not readable back: trust the successful write
+        self._last_inputs[serial] = value
+
+    # ---- hotkeys ---------------------------------------------------------------------------------
+
+    def _on_hotkey_threadsafe(self, action: str) -> None:
+        log.info("hotkey -> %s", action)
+        self.send_event(action, "hotkey")

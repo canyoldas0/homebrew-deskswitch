@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskswitch-agent"
+version = "0.1.0"
+description = "DeskSwitch agent: switches monitor inputs / display topology on command from the CrowPanel ESP32"
+requires-python = ">=3.11"
+dependencies = ["websockets>=13"]
+
+[project.optional-dependencies]
+tray = ["pystray>=0.19", "pillow>=10"]
+macos = ["pyobjc-framework-Cocoa>=10"]  # needed by pystray's menu-bar backend
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+deskswitch-agent = "deskswitch_agent.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["deskswitch_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
