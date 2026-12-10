@@ -8,6 +8,7 @@ void begin();
 void loop();
 void requestPreset(Preset p);
 void requestUsbToggle();
+void requestSync();  // re-read the agents' status (refresh button)
 const View& view();
 
 }  // namespace orch

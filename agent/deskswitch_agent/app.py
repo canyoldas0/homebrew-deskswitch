@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 from . import __version__, autostart
 from .__main__ import setup_logging
@@ -34,6 +35,34 @@ def _single_instance() -> object | None:
     return f
 
 
+def _single_instance_wait(timeout: float) -> object | None:
+    """After a restart from the menu the old process may still hold the lock for a moment."""
+    end = time.monotonic() + timeout
+    while True:
+        lock = _single_instance()
+        if lock is not None or time.monotonic() > end:
+            return lock
+        time.sleep(0.5)
+
+
+def _under_launchd() -> bool:
+    return sys.platform == "darwin" and os.environ.get("XPC_SERVICE_NAME") == autostart.LAUNCH_AGENT_LABEL
+
+
+def _spawn_replacement() -> None:
+    """Start a new copy of the agent, detached from this one; it waits for our lock."""
+    args = [a for a in sys.argv[1:] if a != "--restart"] + ["--restart"]
+    cmd = autostart._command() + args
+    kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                "cwd": os.path.expanduser("~")}
+    if sys.platform == "win32":
+        kw["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    log.info("restart: starting %s", cmd)
+    subprocess.Popen(cmd, **kw)  # noqa: S603
+
+
 def _icon_image(color: str):
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -52,7 +81,7 @@ def _open_folder(path) -> None:
 
 def main() -> int:
     setup_logging(verbose=False)
-    lock = _single_instance()
+    lock = _single_instance_wait(15.0) if "--restart" in sys.argv else _single_instance()
     if lock is None:
         log.info("another instance is already running (pid %s); exiting", os.getpid())
         return 0
@@ -63,6 +92,7 @@ def main() -> int:
         cfg.server = sys.argv[sys.argv.index("--server") + 1]
     agent = Agent(cfg, get_platform())
     loop_holder: dict = {}
+    exit_code = [0]
 
     def run_agent():
         loop = asyncio.new_event_loop()
@@ -90,9 +120,20 @@ def main() -> int:
             loop.call_soon_threadsafe(agent.stop)
         icon.stop()
 
+    def restart_app(icon, _item=None):
+        log.info("restart requested from the menu")
+        if _under_launchd():
+            exit_code[0] = 1  # launchd starts us again (KeepAlive: SuccessfulExit=false)
+        else:
+            _spawn_replacement()
+        quit_app(icon)
+
     def status_text(_item):
         if agent.connected.is_set():
             return f"Panel: bağlı ({agent.role or '?'})"
+        if agent.last_error:
+            err = agent.last_error if len(agent.last_error) <= 60 else agent.last_error[:57] + "…"
+            return f"Panel: bağlantı yok — {err}"
         return "Panel: bağlantı yok"
 
     def toggle_autostart(_icon, _item):
@@ -101,6 +142,8 @@ def main() -> int:
     menu = pystray.Menu(
         pystray.MenuItem(status_text, None, enabled=False),
         pystray.MenuItem(f"DeskSwitch {__version__}", None, enabled=False),
+        pystray.MenuItem("Bağlantıyı yenile", lambda *_: agent.reconnect()),
+        pystray.MenuItem("Yeniden başlat", restart_app),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Oturum açılınca başlat", toggle_autostart, checked=lambda _i: autostart.is_enabled()),
         pystray.MenuItem("Ayarlar / log klasörü", lambda *_: _open_folder(data_dir())),
@@ -135,15 +178,15 @@ def main() -> int:
         last = None
         while t.is_alive():
             state = agent.connected.is_set()
-            if state != last:
+            if (state, agent.last_error) != last:  # the menu's status line shows the last error too
                 on_main(apply_state, state)
-                last = state
+                last = (state, agent.last_error)
             threading.Event().wait(1.0)
         on_main(icon.stop)
 
     icon.run(setup=refresher)  # must be on the main thread (macOS)
     log.info("exiting")
-    return 0
+    return exit_code[0]
 
 
 if __name__ == "__main__":

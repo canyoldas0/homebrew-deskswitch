@@ -95,6 +95,19 @@ void onPreset(lv_event_t* e) {
 
 void onUsb(lv_event_t*) { orch::requestUsbToggle(); }
 
+void onRefresh(lv_event_t*) {
+  Serial.println("[ui] refresh pressed");
+  orch::requestSync();
+}
+
+void onRefreshLong(lv_event_t*) {  // long press: restart the panel (all agents reconnect)
+  Serial.println("[ui] refresh long-pressed: restarting");
+  lv_label_set_text(statusLabel, "Panel yeniden başlatılıyor…");
+  lv_refr_now(nullptr);
+  delay(300);
+  ESP.restart();
+}
+
 }  // namespace
 
 namespace ui {
@@ -160,9 +173,19 @@ void begin() {
   lv_obj_set_style_arc_color(spinner, kAccent, LV_PART_INDICATOR);
   lv_obj_add_flag(spinner, LV_OBJ_FLAG_HIDDEN);
   statusLabel = label(scr, &font_tr_24, kMuted, "Hazır");
-  lv_obj_set_width(statusLabel, 700);
+  lv_obj_set_width(statusLabel, 610);
   lv_label_set_long_mode(statusLabel, LV_LABEL_LONG_DOT);
   lv_obj_set_pos(statusLabel, 64, 426);
+
+  // refresh: tap = re-read both computers, long press = restart the panel
+  lv_obj_t* refresh = card(scr, 800 - 16 - 96, 412, 96, 56);
+  lv_obj_set_style_pad_all(refresh, 0, 0);
+  lv_obj_add_flag(refresh, LV_OBJ_FLAG_CLICKABLE);
+  pressFeedback(refresh);
+  lv_obj_add_event_cb(refresh, onRefresh, LV_EVENT_SHORT_CLICKED, nullptr);
+  lv_obj_add_event_cb(refresh, onRefreshLong, LV_EVENT_LONG_PRESSED, nullptr);
+  lv_obj_t* refreshIcon = label(refresh, &font_tr_24, kText, LV_SYMBOL_REFRESH);
+  lv_obj_center(refreshIcon);
 }
 
 void update(const View& v) {

@@ -38,6 +38,8 @@ class Agent:
         self._last_status: dict | None = None
         self._last_inputs: dict[str, int | None] = {}
         self._stop = asyncio.Event()
+        self._kick = asyncio.Event()  # "reconnect now" from the menu
+        self.last_error = ""          # why the last connection attempt failed / dropped (shown in the menu)
 
     # ---- public ----------------------------------------------------------------------------------
 
@@ -61,12 +63,14 @@ class Agent:
             except socket.gaierror as e:
                 # the panel's .local name did not resolve (mDNS hiccup): try the last known address right away
                 log.info("panel connection: %s", e)
+                self.last_error = str(e)
                 if not use_fallback and self._fallback_url():
                     log.info("trying last known panel address %s", self._fallback_url())
                     use_fallback = True
                     continue
             except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
                 log.info("panel connection: %s", e)
+                self.last_error = str(e) or type(e).__name__
             finally:
                 self._ws = None
                 self.connected.clear()
@@ -74,11 +78,32 @@ class Agent:
             if self._stop.is_set():
                 break
             log.info("reconnecting in %.0fs", backoff)
-            try:
-                await asyncio.wait_for(self._stop.wait(), backoff)
-            except asyncio.TimeoutError:
-                pass
-            backoff = min(backoff * 2, BACKOFF_MAX)
+            if await self._pause(backoff):
+                backoff = 1.0  # reconnect requested: start over
+            else:
+                backoff = min(backoff * 2, BACKOFF_MAX)
+
+    async def _pause(self, secs: float) -> bool:
+        """Sleep, waking early on stop or a reconnect request. Returns True if a reconnect was requested."""
+        waits = [asyncio.ensure_future(self._stop.wait()), asyncio.ensure_future(self._kick.wait())]
+        try:
+            await asyncio.wait(waits, timeout=secs, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for w in waits:
+                w.cancel()
+        kicked = self._kick.is_set()
+        self._kick.clear()
+        return kicked
+
+    def reconnect(self) -> None:
+        """Thread-safe: drop the current connection (if any) and connect again right away."""
+        def go():
+            log.info("reconnect requested")
+            self._kick.set()
+            if self._ws is not None:
+                asyncio.ensure_future(self._ws.close())
+        if self._loop:
+            self._loop.call_soon_threadsafe(go)
 
     @staticmethod
     async def _resolve(url: str) -> str:
@@ -143,6 +168,7 @@ class Agent:
                           "caps": self.p.caps})
         await self._send_status(read_inputs=True, force=True)
         self.connected.set()
+        self.last_error = ""
         log.info("connected to %s", self.cfg.server)
         tasks = [asyncio.create_task(c) for c in (self._reader(ws), self._pinger(), self._status_loop(),
                                                     self._worker())]

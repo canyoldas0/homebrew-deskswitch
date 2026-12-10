@@ -195,3 +195,12 @@ def test_parse_edid():
     edid[77:90] = b"PG32UCDP\n    "
     info = parse_edid(bytes(edid))
     assert info["vendor"] == "AUS" and info["serial"] == "S7LMQS054402" and info["name"] == "PG32UCDP"
+
+
+async def test_reconnect_request(env):
+    panel, agent, _ = env
+    await panel.next("hello")
+    panel.connected.clear()
+    agent.reconnect()
+    await asyncio.wait_for(panel.connected.wait(), 3)
+    assert (await panel.next("hello"))["t"] == "hello"

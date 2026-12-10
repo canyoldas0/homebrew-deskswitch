@@ -39,6 +39,7 @@ bool ddcFailed[2] = {false, false};  // per monitor in the current plan: don't d
 
 Preset queued = Preset::None;
 bool queuedUsbToggle = false;
+bool queuedSync = false;
 Preset running = Preset::None;
 bool runningUsbToggle = false;
 
@@ -393,6 +394,11 @@ void startNext() {
     if (cur == Role::None) cur = v.usb;
     planUsb(cur == Role::Pc ? Role::Mac : Role::Pc);
     planSync();
+  } else if (queuedSync) {  // the refresh button: just re-read both computers
+    queuedSync = false;
+    planLen = planPos = 0;
+    stepStarted = false;
+    planSync();
   } else {
     return;
   }
@@ -481,6 +487,10 @@ void requestPreset(Preset p) {
 
 void requestUsbToggle() {
   if (queued == Preset::None) queuedUsbToggle = true;
+}
+
+void requestSync() {
+  if (!v.busy) queuedSync = true;  // a running plan ends with a sync anyway
 }
 
 const View& view() { return v; }
