@@ -7,7 +7,7 @@ class Deskswitch < Formula
   homepage "https://github.com/canyoldas0/deck-controller-mac"
   url "https://github.com/canyoldas0/deck-controller-mac.git",
       tag:      "v0.1.0",
-      revision: "REVISION"
+      revision: "b6c20390addb5e2ad55eaeef505341d97fc4d1b5"
   head "https://github.com/canyoldas0/deck-controller-mac.git", branch: "main"
 
   depends_on arch: :arm64 # m1ddc (DDC/CI) only works on Apple Silicon
