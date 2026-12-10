@@ -309,13 +309,14 @@ void startStep(Step& s) {
     case StepType::Cmd: {
       const char* serial = MONITORS[s.monitor].serial;
       Agent* a = hub::agentFor(s.role);
-      const DisplayStatus* d = a ? a->display(serial) : nullptr;
       if (!strcmp(s.op, "display_disable") && ddcFailed[s.monitor]) {
         Serial.println("[orch] input switch failed: keeping the display enabled");
         nextStep();
         return;
       }
-      if (!a || (s.optional && (!d || !d->attached))) {
+      // Send even if the agent doesn't list the display: a Mac drops a display it disabled from its list, and
+      // display_enable is exactly what brings it back. An unknown display answers display_not_found.
+      if (!a) {
         if (!s.optional) setError(String(trRole(s.role)) + " bağlı değil: " + s.desc);
         nextStep();
         return;
@@ -422,6 +423,11 @@ void onResult(uint32_t id, bool ok, const char* error, const char* detail) {
     }
   } else {
     if (s.type == StepType::Ddc) ddcFailed[s.monitor] = true;
+    if (s.optional && !strcmp(error, "display_not_found")) {  // e.g. enable on a computer that never saw it
+      Serial.printf("[orch] %s: display not on that computer, skipped\n", s.desc.c_str());
+      nextStep();
+      return;
+    }
     setError(s.desc + ": " + error + (strlen(detail) ? String(" (") + detail + ")" : String("")));
   }
   nextStep();

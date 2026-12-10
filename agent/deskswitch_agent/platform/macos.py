@@ -190,6 +190,7 @@ class MacPlatform(Platform):
         self._modes: dict[str, int] = {}  # serial -> retained CGDisplayModeRef (in memory only)
         self._origin_file = data_dir() / "topology-mac.json"
         self._ids_file = data_dir() / "display-ids-mac.json"
+        self._disabled_file = data_dir() / "disabled-mac.json"  # serials we disabled (they leave the online list)
         self.caps = {"ddc": _m1ddc_path() is not None, "displayToggle": _CGSConfigureDisplayEnabled is not None,
                      "hotkey": False}
 
@@ -238,6 +239,20 @@ class MacPlatform(Platform):
             return _Disp(int(known[0]), serial, known[1])
         raise PlatformError("display_not_found", serial)
 
+    def _disabled(self) -> set[str]:
+        try:
+            return set(json.loads(self._disabled_file.read_text()))
+        except (OSError, ValueError):
+            return set()
+
+    def _mark_disabled(self, serial: str, disabled: bool) -> None:
+        cur = self._disabled()
+        cur.add(serial) if disabled else cur.discard(serial)
+        try:
+            self._disabled_file.write_text(json.dumps(sorted(cur)))
+        except OSError:
+            pass
+
     def list_displays(self, read_inputs: bool = False) -> list[DisplayInfo]:
         with self._lock:
             out = []
@@ -246,6 +261,14 @@ class MacPlatform(Platform):
                 active = bool(CGDisplayIsActive(d.did))
                 inp = self._get_input_by_name(d.name, ddc_ids) if (read_inputs and active) else None
                 out.append(DisplayInfo(d.serial, d.name, True, active, inp))
+            # A display we disabled drops out of the online list. Keep reporting it (attached, disabled) so the
+            # panel knows this Mac can bring it back with display_enable.
+            # Only while docked (some external display online): an undocked MacBook must not claim the monitors.
+            seen = {d.serial for d in out}
+            known = self._known_ids()
+            for serial in sorted(self._disabled() - seen) if out else []:
+                if serial in known:
+                    out.append(DisplayInfo(serial, known[serial][1], True, False, None))
             return out
 
     # ---- DDC -------------------------------------------------------------------------------------
@@ -320,6 +343,7 @@ class MacPlatform(Platform):
             self._set_enabled(d.did, False)
             if not self._wait_active(d.did, False):
                 raise PlatformError("topology_failed", "display still active")
+            self._mark_disabled(serial, True)
 
     def enable_display(self, serial: str) -> None:
         with self._lock:
@@ -329,6 +353,7 @@ class MacPlatform(Platform):
                 if not self._wait_active(d.did, True):
                     raise PlatformError("topology_failed", "display did not come back")
                 time.sleep(1.0)  # let WindowServer settle before moving it
+            self._mark_disabled(serial, False)
             self._restore_layout(d.did, serial)
 
     def _load_origins(self) -> dict:

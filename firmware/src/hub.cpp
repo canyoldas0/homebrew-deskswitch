@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
+#include <Preferences.h>
 #include <WebSocketsServer.h>
 #include <WiFi.h>
 
@@ -15,6 +16,8 @@ Agent agents[MAX_AGENTS];
 uint32_t nextCmdId = 1;
 bool mdnsStarted = false;
 uint32_t lastSweep = 0;
+String lastMacId;  // agentId of the Mac that last saw our monitors (persisted)
+Preferences hubPrefs;
 
 Agent* byClient(uint8_t num) {
   for (auto& a : agents)
@@ -36,18 +39,31 @@ bool seesConfiguredMonitor(const Agent& a) {
   return false;
 }
 
-// pc = newest Windows agent; mac = newest macOS agent that sees one of our monitors; others standby.
+// pc = newest Windows agent.
+// mac = newest macOS agent that sees one of our monitors. A docked Mac stops seeing them while both are on the PC
+// (or after it disabled one), so otherwise keep the Mac that saw them last, else the only Mac. Others standby.
 void recomputeRoles() {
   Agent* pc = nullptr;
   Agent* mac = nullptr;
+  Agent* sticky = nullptr;
+  Agent* onlyMac = nullptr;
+  int macs = 0;
   for (auto& a : agents) {
     if (!a.used) continue;
     if (a.os == "windows") {
       if (!pc || a.helloAt > pc->helloAt) pc = &a;
-    } else if (a.os == "macos" && seesConfiguredMonitor(a)) {
-      if (!mac || a.helloAt > mac->helloAt) mac = &a;
+    } else if (a.os == "macos") {
+      macs++;
+      onlyMac = &a;
+      if (a.agentId == lastMacId) sticky = &a;
+      if (seesConfiguredMonitor(a) && (!mac || a.helloAt > mac->helloAt)) mac = &a;
     }
   }
+  if (mac && mac->agentId != lastMacId) {
+    lastMacId = mac->agentId;
+    hubPrefs.putString("lastMac", lastMacId);
+  }
+  if (!mac) mac = sticky ? sticky : (macs == 1 ? onlyMac : nullptr);
   bool changed = false;
   for (auto& a : agents) {
     if (!a.used) continue;
@@ -167,6 +183,8 @@ void onWs(uint8_t num, WStype_t type, uint8_t* payload, size_t len) {
 namespace hub {
 
 void begin() {
+  hubPrefs.begin("hub", false);
+  lastMacId = hubPrefs.getString("lastMac", "");
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(DS_HOSTNAME);
   WiFi.setAutoReconnect(true);
