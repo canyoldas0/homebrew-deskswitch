@@ -6,8 +6,8 @@ class Deskswitch < Formula
   desc "DeskSwitch agent: switches monitors between Mac and PC on command from the panel"
   homepage "https://github.com/canyoldas0/deck-controller-mac"
   url "https://github.com/canyoldas0/deck-controller-mac.git",
-      tag:      "v0.1.1",
-      revision: "99c7792f2c1d06a53a99d3a49cf72bb8979ca663"
+      tag:      "v0.1.2",
+      revision: "df1242f55ad51c85cfc74caf8c998fe0a79ed9bf"
   head "https://github.com/canyoldas0/deck-controller-mac.git", branch: "main"
 
   depends_on arch: :arm64 # m1ddc (DDC/CI) only works on Apple Silicon
