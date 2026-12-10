@@ -6,12 +6,14 @@ import json
 import logging
 import socket
 import time
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import websockets
 
 from . import PROTO_VERSION, __version__
-from .config import Config
+from .config import Config, data_dir
 from .platform import DisplayInfo, Platform, PlatformError
 
 log = logging.getLogger(__name__)
@@ -23,9 +25,10 @@ BACKOFF_MAX = 10.0
 
 
 class Agent:
-    def __init__(self, cfg: Config, platform: Platform):
+    def __init__(self, cfg: Config, platform: Platform, state_dir: Path | None = None):
         self.cfg = cfg
         self.p = platform
+        self._ip_file = (state_dir or data_dir()) / "panel_ip.txt"  # last address the panel name resolved to
         self.role: str | None = None
         self.panel_state: dict | None = None
         self.connected = asyncio.Event()
@@ -45,17 +48,30 @@ class Agent:
         except Exception:
             log.exception("hotkeys unavailable")
         backoff = 1.0
+        use_fallback = False
         while not self._stop.is_set():
+            url = self._fallback_url() if use_fallback else None
+            url = url or self.cfg.server
             try:
-                async with websockets.connect(self.cfg.server, ping_interval=None, open_timeout=5,
+                async with websockets.connect(url, ping_interval=None, open_timeout=5,
                                               close_timeout=2) as ws:
                     backoff = 1.0
+                    if url == self.cfg.server:
+                        self._remember_ip(ws)
                     await self._session(ws)
+            except socket.gaierror as e:
+                # the panel's .local name did not resolve (mDNS hiccup): try the last known address right away
+                log.info("panel connection: %s", e)
+                if not use_fallback and self._fallback_url():
+                    log.info("trying last known panel address %s", self._fallback_url())
+                    use_fallback = True
+                    continue
             except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
                 log.info("panel connection: %s", e)
             finally:
                 self._ws = None
                 self.connected.clear()
+            use_fallback = False  # next round: the name first again
             if self._stop.is_set():
                 break
             log.info("reconnecting in %.0fs", backoff)
@@ -64,6 +80,26 @@ class Agent:
             except asyncio.TimeoutError:
                 pass
             backoff = min(backoff * 2, BACKOFF_MAX)
+
+    def _remember_ip(self, ws) -> None:
+        try:
+            ip = ws.remote_address[0]
+            if ip and (not self._ip_file.exists() or self._ip_file.read_text().strip() != ip):
+                self._ip_file.write_text(ip)
+        except Exception:
+            log.debug("could not remember the panel address", exc_info=True)
+
+    def _fallback_url(self) -> str | None:
+        try:
+            ip = self._ip_file.read_text().strip()
+        except OSError:
+            return None
+        parts = urlsplit(self.cfg.server)
+        if not ip or not parts.hostname or parts.hostname == ip:
+            return None
+        host = f"[{ip}]" if ":" in ip else ip
+        netloc = f"{host}:{parts.port}" if parts.port else host
+        return urlunsplit(parts._replace(netloc=netloc))
 
     def stop(self) -> None:
         """Call from the agent's event loop (use loop.call_soon_threadsafe from other threads)."""

@@ -110,21 +110,36 @@ def main() -> int:
     images = {True: _icon_image("#2fbf71"), False: _icon_image("#9a9a9a")}
     icon = pystray.Icon("DeskSwitch", images[False], "DeskSwitch", menu)
 
-    def refresher(icon):
+    # pystray runs `setup` on a background thread. AppKit traps ("trace trap") when the status item is touched
+    # off the main thread, so on macOS every icon change is posted to the main run loop.
+    if sys.platform == "darwin":
+        from PyObjCTools import AppHelper
+        on_main = AppHelper.callAfter
+    else:
+        def on_main(fn, *args):
+            fn(*args)
+
+    def apply_state(state: bool) -> None:
+        icon.icon = images[state]
+        icon.title = "DeskSwitch: " + ("bağlı" if state else "bağlantı yok")
+        try:
+            icon.update_menu()
+        except Exception:
+            pass
+
+    def show() -> None:
         icon.visible = True
+
+    def refresher(icon):
+        on_main(show)
         last = None
         while t.is_alive():
             state = agent.connected.is_set()
             if state != last:
-                icon.icon = images[state]
-                icon.title = "DeskSwitch: " + ("bağlı" if state else "bağlantı yok")
-                try:
-                    icon.update_menu()
-                except Exception:
-                    pass
+                on_main(apply_state, state)
                 last = state
             threading.Event().wait(1.0)
-        icon.stop()
+        on_main(icon.stop)
 
     icon.run(setup=refresher)  # must be on the main thread (macOS)
     log.info("exiting")

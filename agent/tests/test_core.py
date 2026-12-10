@@ -96,7 +96,7 @@ async def env(tmp_path, monkeypatch):
     port = server.sockets[0].getsockname()[1]
     cfg = Config(server=f"ws://127.0.0.1:{port}/ws", status_interval=0.1, ping_interval=0.2)
     plat = FakePlatform()
-    agent = Agent(cfg, plat)
+    agent = Agent(cfg, plat, state_dir=tmp_path)
     task = asyncio.create_task(agent.run())
     await asyncio.wait_for(panel.connected.wait(), 5)
     yield panel, agent, plat
@@ -156,6 +156,33 @@ async def test_reconnects(env):
     await panel.ws.close()
     await asyncio.wait_for(panel.connected.wait(), 5)
     assert (await panel.next("hello"))["t"] == "hello"
+
+
+async def test_falls_back_to_last_known_ip(tmp_path, monkeypatch):
+    panel = Panel()
+    server = await websockets.serve(panel.handler, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    (tmp_path / "panel_ip.txt").write_text("127.0.0.1")
+    cfg = Config(server=f"ws://deskswitch-test.invalid:{port}/ws", status_interval=0.1, ping_interval=0.2)
+    agent = Agent(cfg, FakePlatform(), state_dir=tmp_path)
+    task = asyncio.create_task(agent.run())
+    try:
+        await asyncio.wait_for(panel.connected.wait(), 5)
+        assert (await panel.next("hello"))["t"] == "hello"
+    finally:
+        agent.stop()
+        task.cancel()
+        server.close()
+
+
+def test_remembers_ip(tmp_path):
+    agent = Agent(Config(server="ws://deskswitch.local/ws"), FakePlatform(), state_dir=tmp_path)
+
+    class WS:
+        remote_address = ("192.168.1.248", 80)
+
+    agent._remember_ip(WS())
+    assert agent._fallback_url() == "ws://192.168.1.248/ws"
 
 
 def test_parse_edid():
