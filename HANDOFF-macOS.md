@@ -44,7 +44,7 @@ The Windows agent is finished and tested. The macOS layer (`agent/deskswitch_age
    brew tap canyoldas0/deskswitch https://github.com/canyoldas0/deck-controller-mac
    brew install deskswitch          # or: brew install --HEAD deskswitch  (latest main)
    deskswitch status
-   deskswitch-agent &               # menu-bar icon; then 'Oturum açılınca başlat'
+   deskswitch-agent                 # menu-bar icon, detaches from the terminal; then 'Oturum açılınca başlat'
    ```
    Check that the LaunchAgent points to `/opt/homebrew/opt/deskswitch/bin/deskswitch-agent` (not a Cellar path) and that the menu-bar icon appears when started by launchd. Never run, written on Windows: fix the formula if `brew install` fails (Homebrew may warn about relinking the pillow/pyobjc wheels' dylibs; that's expected).
 
