@@ -92,6 +92,8 @@ Preset derivePreset() {
     if (own[m] == Role::None) return Preset::None;
   }
   const bool split = own[0] != own[1];
+  // a split can only be confirmed when both computers report (the giver must have dropped the monitor)
+  if (split && (!hub::agentFor(Role::Pc) || !hub::agentFor(Role::Mac))) return Preset::None;
   for (int m = 0; m < 2; m++) {
     const DisplayStatus* d = reported(own[m], m);  // the owner must show it on its desktop
     if (d && !d->enabled) return Preset::None;
@@ -227,7 +229,7 @@ void planPreset(Preset preset) {
       dis.role = otherRole(to);
       dis.op = "display_disable";
       dis.monitor = m;
-      dis.optional = true;
+      dis.optional = false;  // a split needs both computers: report it instead of silently leaving it enabled
       dis.desc = String(cfg.name) + " " + trRole(otherRole(to)) + "'de kapatılıyor";
       add(dis);
     }
