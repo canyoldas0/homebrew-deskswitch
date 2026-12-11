@@ -1,51 +1,50 @@
-# Homebrew formula for the DeskSwitch macOS agent. This repository doubles as the tap:
+# Homebrew formula for the DeskSwitch macOS agent (native Swift menu-bar app). This repository doubles as the tap:
 #   brew install canyoldas0/deskswitch/deskswitch   (this repo is the tap: github.com/canyoldas0/homebrew-deskswitch)
-# New release: tag vX.Y.Z, then update `tag:` and `revision:` below (revision = the tag's commit), and drop
-# the formula `revision N` line.
+# New release: bump mac/VERSION, tag vX.Y.Z, then update `tag:` and `revision:` below (revision = the tag's commit),
+# and drop the formula `revision N` line.
 class Deskswitch < Formula
   desc "DeskSwitch agent: switches monitors between Mac and PC on command from the panel"
   homepage "https://github.com/canyoldas0/homebrew-deskswitch"
   url "https://github.com/canyoldas0/homebrew-deskswitch.git",
-      tag:      "v0.1.4",
-      revision: "b41f2c42138424fc6e3569f531e8307ae989d6de"
+      tag:      "v0.2.0",
+      revision: "7df932c67e84d6cdf1b85f57e1e1e122c3a7e0b3"
   head "https://github.com/canyoldas0/homebrew-deskswitch.git", branch: "main"
 
-  depends_on arch: :arm64 # m1ddc (DDC/CI) only works on Apple Silicon
-  depends_on "m1ddc"
-  depends_on :macos
-  depends_on "python@3.13"
+  depends_on arch: :arm64 # DDC via IOAVService: Apple Silicon only
+  depends_on macos: :ventura
 
   def install
-    python = Formula["python@3.13"]
-    system python.opt_bin/"python3.13", "-m", "venv", libexec
-    # keep the venv working across python@3.13 patch upgrades: point it at the stable opt path
-    inreplace libexec/"pyvenv.cfg", python.prefix.realpath.to_s, python.opt_prefix.to_s, audit_result: false
-    system libexec/"bin/pip", "install", "--no-cache-dir", "#{buildpath}/agent[tray,macos]"
+    system "bash", "mac/build.sh", buildpath/"out", version.to_s
+    prefix.install buildpath/"out/DeskSwitch.app"
+    exe = opt_prefix/"DeskSwitch.app/Contents/MacOS/DeskSwitch"
 
-    # stable launchers under opt/ (the LaunchAgent written by "Oturum açılınca başlat" points here)
-    # From a terminal it detaches (survives closing the window); under launchd (no tty) it stays in the
-    # foreground, as launchd expects.
+    # From a terminal: start the app through LaunchServices (detached, survives closing the terminal).
+    # Under launchd (the LaunchAgent of "Oturum açılınca başlat" from 0.1.x points here): run in the foreground.
     (bin/"deskswitch-agent").write <<~SH
       #!/bin/bash
       if [ -t 0 ] || [ -t 1 ]; then
-        nohup "#{opt_libexec}/bin/python" -m deskswitch_agent.app "$@" >/dev/null 2>&1 &
-        echo "DeskSwitch agent started in the background (menu-bar icon)."
+        open "#{opt_prefix}/DeskSwitch.app" --args "$@"
+        echo "DeskSwitch started (menu-bar icon)."
         echo "Log: ~/Library/Application Support/DeskSwitch/agent.log"
         exit 0
       fi
-      exec "#{opt_libexec}/bin/python" -m deskswitch_agent.app "$@"
+      exec "#{exe}" "$@"
     SH
     (bin/"deskswitch").write <<~SH
       #!/bin/bash
-      exec "#{opt_libexec}/bin/python" -m deskswitch_agent "$@"
+      exec "#{exe}" "${@:-help}"
     SH
   end
 
   def caveats
     <<~EOS
-      Start the menu-bar agent (it keeps running after the terminal is closed):
+      Coming from 0.1.x (Python agent)? Stop it first:
+        pkill -f deskswitch_agent
+
+      Start the menu-bar app:
         deskswitch-agent
-      then choose "Oturum açılınca başlat" from its menu-bar icon to start it at every login.
+      Allow "DeskSwitch" when macOS asks for Local Network access, then choose
+      "Oturum açılınca başlat" from its menu-bar icon to start it at every login.
 
       Check the displays and DDC from a terminal:
         deskswitch status
@@ -53,6 +52,6 @@ class Deskswitch < Formula
   end
 
   test do
-    assert_match "status", shell_output("#{bin}/deskswitch --help")
+    assert_match "deskswitch", shell_output("#{bin}/deskswitch help")
   end
 end
