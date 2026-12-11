@@ -1,0 +1,23 @@
+name: mac
+on:
+  push:
+    paths: ["mac/**", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          set -o pipefail
+          bash mac/build.sh "$RUNNER_TEMP/out" ci 2>&1 | tee build.log
+      - name: Report compiler errors
+        if: failure()
+        run: grep -E "error:" build.log | head -10 | while IFS= read -r l; do echo "::error::$l"; done
+      - name: Smoke test
+        run: |
+          exe="$RUNNER_TEMP/out/DeskSwitch.app/Contents/MacOS/DeskSwitch"
+          "$exe" version
+          "$exe" status
+          "$exe" ddc
