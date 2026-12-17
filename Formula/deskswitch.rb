@@ -6,8 +6,8 @@ class Deskswitch < Formula
   desc "DeskSwitch agent: switches monitors between Mac and PC on command from the panel"
   homepage "https://github.com/canyoldas0/homebrew-deskswitch"
   url "https://github.com/canyoldas0/homebrew-deskswitch.git",
-      tag:      "v0.2.0",
-      revision: "7df932c67e84d6cdf1b85f57e1e1e122c3a7e0b3"
+      tag:      "v0.2.1",
+      revision: "6b53f7a97244fae5e425de7571555151a7799817"
   head "https://github.com/canyoldas0/homebrew-deskswitch.git", branch: "main"
 
   depends_on arch: :arm64 # DDC via IOAVService: Apple Silicon only
