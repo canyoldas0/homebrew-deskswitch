@@ -39,7 +39,7 @@ class Config:
     server: str = DEFAULT_SERVER
     hotkeys: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_HOTKEYS))
     kvm_markers: list[dict] = field(default_factory=lambda: [dict(m) for m in DEFAULT_KVM_MARKERS])
-    status_interval: float = 2.0
+    poll_interval: float = 10.0  # safety-net status poll; USB changes are pushed as they happen
     ping_interval: float = 5.0
 
     @classmethod

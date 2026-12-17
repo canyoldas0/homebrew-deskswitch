@@ -22,6 +22,7 @@ INPUT_VERIFY_TIMEOUT = 12.0
 INPUT_RETRY_TIMEOUT = 5.0
 INPUT_VERIFY_INTERVAL = 0.5
 BACKOFF_MAX = 10.0
+USB_SETTLE = 0.4  # a KVM switch moves several devices at once: report after the burst of hot-plug events
 
 
 class Agent:
@@ -40,6 +41,7 @@ class Agent:
         self._stop = asyncio.Event()
         self._kick = asyncio.Event()  # "reconnect now" from the menu
         self.last_error = ""          # why the last connection attempt failed / dropped (shown in the menu)
+        self._usb_timer: asyncio.TimerHandle | None = None
 
     # ---- public ----------------------------------------------------------------------------------
 
@@ -49,6 +51,11 @@ class Agent:
             self.p.start_hotkeys(self.cfg.hotkeys, self._on_hotkey_threadsafe)
         except Exception:
             log.exception("hotkeys unavailable")
+        try:
+            if self.p.watch_usb(self._on_usb_threadsafe):
+                log.info("watching USB hot-plug events")
+        except Exception:
+            log.exception("USB hot-plug events unavailable; relying on the %.0fs poll", self.cfg.poll_interval)
         backoff = 1.0
         use_fallback = False
         while not self._stop.is_set():
@@ -222,8 +229,9 @@ class Agent:
             await self._send({"t": "ping"})
 
     async def _status_loop(self) -> None:
+        """Safety net only: USB changes are pushed on hot-plug events, command results push their own status."""
         while True:
-            await asyncio.sleep(self.cfg.status_interval)
+            await asyncio.sleep(self.cfg.poll_interval)
             try:
                 await self._send_status()
             except Exception:
@@ -316,6 +324,32 @@ class Agent:
             raise PlatformError("ddc_timeout", f"input did not become {value} (read {seen})")
         # input not readable back: trust the successful write
         self._last_inputs[serial] = value
+
+    # ---- USB hot-plug ----------------------------------------------------------------------------
+
+    def _on_usb_threadsafe(self) -> None:
+        if self._loop:
+            self._loop.call_soon_threadsafe(self._usb_changed)
+
+    def _usb_changed(self) -> None:
+        if self._usb_timer:
+            self._usb_timer.cancel()
+        self._usb_timer = self._loop.call_later(USB_SETTLE, self._usb_settled)
+
+    def _usb_settled(self) -> None:
+        self._usb_timer = None
+        if self._ws is not None:
+            asyncio.ensure_future(self._push_usb_status())
+
+    async def _push_usb_status(self) -> None:
+        try:
+            before = (self._last_status or {}).get("usb")
+            await self._send_status()
+            after = (self._last_status or {}).get("usb")
+            if after != before:
+                log.info("USB changed: kvmHere=%s", (after or {}).get("kvmHere"))
+        except Exception:
+            log.exception("USB status push failed")
 
     # ---- hotkeys ---------------------------------------------------------------------------------
 

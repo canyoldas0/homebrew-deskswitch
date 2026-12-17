@@ -57,6 +57,10 @@ class FakePlatform(Platform):
     def start_hotkeys(self, bindings, on_action):
         self.on_action = on_action
 
+    def watch_usb(self, on_change):
+        self.on_usb = on_change
+        return True
+
 
 class Panel:
     def __init__(self):
@@ -94,7 +98,7 @@ async def env(tmp_path, monkeypatch):
     panel = Panel()
     server = await websockets.serve(panel.handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    cfg = Config(server=f"ws://127.0.0.1:{port}/ws", status_interval=0.1, ping_interval=0.2)
+    cfg = Config(server=f"ws://127.0.0.1:{port}/ws", poll_interval=0.1, ping_interval=0.2)
     plat = FakePlatform()
     agent = Agent(cfg, plat, state_dir=tmp_path)
     task = asyncio.create_task(agent.run())
@@ -163,7 +167,7 @@ async def test_falls_back_to_last_known_ip(tmp_path, monkeypatch):
     server = await websockets.serve(panel.handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     (tmp_path / "panel_ip.txt").write_text("127.0.0.1")
-    cfg = Config(server=f"ws://deskswitch-test.invalid:{port}/ws", status_interval=0.1, ping_interval=0.2)
+    cfg = Config(server=f"ws://deskswitch-test.invalid:{port}/ws", poll_interval=0.1, ping_interval=0.2)
     agent = Agent(cfg, FakePlatform(), state_dir=tmp_path)
     task = asyncio.create_task(agent.run())
     try:
@@ -204,3 +208,27 @@ async def test_reconnect_request(env):
     agent.reconnect()
     await asyncio.wait_for(panel.connected.wait(), 3)
     assert (await panel.next("hello"))["t"] == "hello"
+
+
+async def test_usb_change_pushed_without_polling(tmp_path):
+    panel = Panel()
+    server = await websockets.serve(panel.handler, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    cfg = Config(server=f"ws://127.0.0.1:{port}/ws", poll_interval=60, ping_interval=60)
+    plat = FakePlatform()
+    agent = Agent(cfg, plat, state_dir=tmp_path)
+    task = asyncio.create_task(agent.run())
+    try:
+        await asyncio.wait_for(panel.connected.wait(), 5)
+        assert (await panel.next("status"))["usb"]["kvmHere"] is True
+        plat.vids = set()
+        for _ in range(3):  # a burst of hot-plug events -> one status
+            plat.on_usb()
+        st = await panel.next("status", timeout=2)
+        assert st["usb"] == {"kvmHere": False, "devices": []}
+        with pytest.raises(asyncio.TimeoutError):
+            await panel.next("status", timeout=0.8)
+    finally:
+        agent.stop()
+        task.cancel()
+        server.close()

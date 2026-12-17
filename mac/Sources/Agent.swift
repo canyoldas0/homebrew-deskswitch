@@ -25,6 +25,8 @@ final class Agent: NSObject, URLSessionWebSocketDelegate {
     private var pathMonitor: NWPathMonitor?
     private var lastPath: String?
     private var lastInputs: [String: Int] = [:]  // `work` only
+    private var usbWatcher: UsbWatcher?
+    private var usbSettle: DispatchWorkItem?
 
     // read by the menu (main thread)
     private let stateLock = NSLock()
@@ -65,6 +67,20 @@ final class Agent: NSObject, URLSessionWebSocketDelegate {
         m.pathUpdateHandler = { [weak self] p in self?.pathChanged(p) }
         m.start(queue: q)
         pathMonitor = m
+        usbWatcher = UsbWatcher(queue: q) { [weak self] in self?.usbChanged() }
+        Log.info(usbWatcher != nil ? "watching USB hot-plug events"
+                                   : "USB hot-plug events unavailable; relying on the \(Int(cfg.pollInterval))s poll")
+    }
+
+    /// A KVM switch moves several devices at once: report once the burst of hot-plug events is over.
+    private func usbChanged() {  // on q
+        usbSettle?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.opened else { return }
+            self.requestStatus(readInputs: false, force: false, urgent: true)
+        }
+        usbSettle = item
+        q.asyncAfter(deadline: .now() + 0.4, execute: item)
     }
 
     /// Drop the connection (if any) and connect again right away.
@@ -250,7 +266,7 @@ final class Agent: NSObject, URLSessionWebSocketDelegate {
             }
             self.send(["t": "ping"])
         })
-        timers.append(timer(cfg.statusInterval) { [weak self] in
+        timers.append(timer(cfg.pollInterval) { [weak self] in  // safety net only
             self?.requestStatus(readInputs: false, force: false)
         })
     }
@@ -301,8 +317,8 @@ final class Agent: NSObject, URLSessionWebSocketDelegate {
 
     // MARK: status
 
-    private func requestStatus(readInputs: Bool, force: Bool) {  // on q
-        if statusPending && !force && !readInputs { return }
+    private func requestStatus(readInputs: Bool, force: Bool, urgent: Bool = false) {  // on q
+        if statusPending && !force && !readInputs && !urgent { return }
         statusPending = true
         let g = gen
         work.async { self.collectAndSend(readInputs: readInputs, force: force, g: g, clearPending: true) }
@@ -315,6 +331,11 @@ final class Agent: NSObject, URLSessionWebSocketDelegate {
             if clearPending { self.statusPending = false }
             guard g == self.gen, self.opened, let d = d else { return }
             if force || d != self.lastStatusData {
+                if let old = self.lastStatusData, let s = st["usb"] as? [String: Any],
+                   let prev = (try? JSONSerialization.jsonObject(with: old)) as? [String: Any],
+                   let p = prev["usb"] as? [String: Any], (p["kvmHere"] as? Bool) != (s["kvmHere"] as? Bool) {
+                    Log.info("USB changed: kvmHere=\(s["kvmHere"] as? Bool ?? false)")
+                }
                 self.lastStatusData = d
                 self.sendData(d)
             }

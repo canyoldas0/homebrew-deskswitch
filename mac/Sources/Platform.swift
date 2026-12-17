@@ -192,6 +192,45 @@ let configureDisplayEnabled: ConfigureEnabledFn? = {
     return nil
 }()
 
+// MARK: - USB hot-plug
+
+/// Calls onChange (on `queue`) whenever a USB device appears or goes away.
+final class UsbWatcher {
+    private var port: IONotificationPortRef?
+    private var iterators: [io_iterator_t] = []
+    private let onChange: () -> Void
+
+    init?(queue: DispatchQueue, onChange: @escaping () -> Void) {
+        self.onChange = onChange
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return nil }
+        self.port = port
+        IONotificationPortSetDispatchQueue(port, queue)
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        let cb: IOServiceMatchingCallback = { refcon, iter in
+            UsbWatcher.drain(iter)  // re-arms the notification
+            guard let refcon = refcon else { return }
+            Unmanaged<UsbWatcher>.fromOpaque(refcon).takeUnretainedValue().onChange()
+        }
+        for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+            var it: io_iterator_t = 0
+            if IOServiceAddMatchingNotification(port, type, IOServiceMatching("IOUSBHostDevice"), cb, ctx, &it)
+                == KERN_SUCCESS {
+                UsbWatcher.drain(it)  // the devices already present; also arms the notification
+                iterators.append(it)
+            }
+        }
+        if iterators.isEmpty { return nil }
+    }
+
+    private static func drain(_ it: io_iterator_t) {
+        while true {
+            let e = IOIteratorNext(it)
+            if e == 0 { break }
+            IOObjectRelease(e)
+        }
+    }
+}
+
 // MARK: - platform
 
 struct Disp {

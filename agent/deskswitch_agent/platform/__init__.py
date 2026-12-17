@@ -61,6 +61,11 @@ class Platform(ABC):
     def start_hotkeys(self, bindings: dict[str, str], on_action: Callable[[str], None]) -> None:
         """Register global hotkeys; call on_action(action) from any thread when pressed."""
 
+    def watch_usb(self, on_change: Callable[[], None]) -> bool:
+        """Call on_change() from any thread when USB devices come or go. Returns False if not supported (the
+        agent then only notices USB changes with its slow safety poll)."""
+        return False
+
     def stop(self) -> None:
         pass
 

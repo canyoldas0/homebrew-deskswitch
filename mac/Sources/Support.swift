@@ -83,7 +83,7 @@ final class Config {
     var agentId = UUID().uuidString.lowercased()
     var server = "ws://deskswitch.local/ws"
     var kvmMarkers = [KvmMarker(vid: "31E3", name: "Wooting"), KvmMarker(vid: "1235", name: "Focusrite")]
-    var statusInterval = 2.0
+    var pollInterval = 10.0  // safety-net status poll; USB changes are pushed as they happen
     var pingInterval = 5.0
 
     static func load() -> Config {
@@ -105,7 +105,7 @@ final class Config {
                 return KvmMarker(vid: vid.uppercased(), name: (m["name"] as? String) ?? vid)
             }
         }
-        if let v = o["status_interval"] as? Double { c.statusInterval = max(0.5, v) }
+        if let v = o["poll_interval"] as? Double { c.pollInterval = max(1, v) }
         if let v = o["ping_interval"] as? Double { c.pingInterval = max(1, v) }
         return c
     }
@@ -114,7 +114,7 @@ final class Config {
         writeJSON([
             "agent_id": agentId, "server": server, "hotkeys": [String: String](),
             "kvm_markers": kvmMarkers.map { ["vid": $0.vid, "name": $0.name] },
-            "status_interval": statusInterval, "ping_interval": pingInterval,
+            "poll_interval": pollInterval, "ping_interval": pingInterval,
         ], "config.json")
     }
 }

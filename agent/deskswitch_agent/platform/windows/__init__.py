@@ -144,6 +144,10 @@ class WindowsPlatform(Platform):
     def usb_vendor_ids(self) -> set[str]:
         return usb.usb_vendor_ids()
 
+    def watch_usb(self, on_change: Callable[[], None]) -> bool:
+        self._usb_watch = usb.UsbWatcher(on_change)
+        return True
+
     def start_hotkeys(self, bindings: dict[str, str], on_action: Callable[[str], None]) -> None:
         self._hotkeys = HotkeyThread(bindings, on_action)
         self._hotkeys.start()
@@ -151,3 +155,6 @@ class WindowsPlatform(Platform):
     def stop(self) -> None:
         if self._hotkeys:
             self._hotkeys.stop()
+        if getattr(self, "_usb_watch", None):
+            self._usb_watch.close()
+            self._usb_watch = None
