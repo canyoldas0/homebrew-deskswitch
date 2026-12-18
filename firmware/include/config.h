@@ -1,14 +1,15 @@
 #pragma once
-// Desk layout. Serials and input codes were verified on the real hardware (see "Desk Switch Controller — Plan.md").
+// Desk layout. Serials and input codes were verified on the real hardware (see "Desk Switch Controller â€” Plan.md").
 
 #define DS_HOSTNAME "deskswitch"   // -> ws://deskswitch.local/ws
 #define DS_WS_PORT 80
 
-// Panel mounted upside down (cable on the right): rotate the picture and the touch coordinates by 180 degrees.
-#define DISPLAY_ROTATE_180 1
+// 1 = panel mounted upside down: rotate the picture and the touch coordinates by 180 degrees.
+// Off: the panel looks better from above in its normal orientation (viewing angle).
+#define DISPLAY_ROTATE_180 0
 
 // KVM front-panel button, driven through an optocoupler (PC817: GPIO -> 330R -> LED, transistor across the button).
-#define KVM_PIN 38                 // CrowPanel 7" GPIO_D header — verify on the board
+#define KVM_PIN 38                 // CrowPanel 7" GPIO_D header â€” verify on the board
 #define KVM_ACTIVE_HIGH 1
 #define KVM_PULSE_MS 150
 #define KVM_VERIFY_MS 4000         // wait this long for an agent to report the KVM devices
