@@ -4,6 +4,9 @@
 #define DS_HOSTNAME "deskswitch"   // -> ws://deskswitch.local/ws
 #define DS_WS_PORT 80
 
+// Panel mounted upside down (cable on the right): rotate the picture and the touch coordinates by 180 degrees.
+#define DISPLAY_ROTATE_180 1
+
 // KVM front-panel button, driven through an optocoupler (PC817: GPIO -> 330R -> LED, transistor across the button).
 #define KVM_PIN 38                 // CrowPanel 7" GPIO_D header — verify on the board
 #define KVM_ACTIVE_HIGH 1

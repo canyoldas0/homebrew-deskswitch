@@ -1,8 +1,12 @@
 // Pin map and timings follow Elecrow's CrowPanel 7.0" examples. UNVERIFIED on the real board — see firmware/README.md.
 #include "board.h"
 
+#include "config.h"
+
 #include <Arduino.h>
 #include <Wire.h>
+
+#include <algorithm>
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 #include <lgfx/v1/platforms/esp32s3/Bus_RGB.hpp>
@@ -188,7 +192,14 @@ bool gtTouch(uint16_t* x, uint16_t* y) {
 void flush(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* px) {
   const int w = area->x2 - area->x1 + 1;
   const int h = area->y2 - area->y1 + 1;
-  tft.pushImageDMA(area->x1, area->y1, w, h, reinterpret_cast<lgfx::rgb565_t*>(&px->full));
+  int x = area->x1, y = area->y1;
+#if DISPLAY_ROTATE_180
+  // 180 degrees: reversing the block's pixels rotates it; it lands at the mirrored position
+  std::reverse(px, px + w * h);
+  x = kWidth - 1 - area->x2;
+  y = kHeight - 1 - area->y2;
+#endif
+  tft.pushImageDMA(x, y, w, h, reinterpret_cast<lgfx::rgb565_t*>(&px->full));
   lv_disp_flush_ready(drv);
 }
 
@@ -197,6 +208,10 @@ void readTouch(lv_indev_drv_t*, lv_indev_data_t* data) {
   static bool wasDown = false;
   if (gtTouch(&x, &y)) {
     data->state = LV_INDEV_STATE_PR;
+#if DISPLAY_ROTATE_180
+    x = kWidth - 1 - x;
+    y = kHeight - 1 - y;
+#endif
     data->point.x = x;
     data->point.y = y;
     if (!wasDown) Serial.printf("[touch] down %u,%u\n", x, y);
